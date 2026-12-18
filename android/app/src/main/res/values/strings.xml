@@ -273,8 +273,8 @@
     <string name="group_default_name">קבוצה</string>
     <string name="group_row_sub">קבוצה · %d משתתפים</string>
     <string name="group_sub_closed">קבוצה שנסגרה</string>
-    <string name="group_created">יצרת את הקבוצה "%s"</string>
-    <string name="group_joined">%1$s צירף אותך לקבוצה "%2$s"</string>
+    <string name="group_created">יצרת את הקבוצה \"%s\"</string>
+    <string name="group_joined">%1$s צירף אותך לקבוצה \"%2$s\"</string>
     <string name="group_added">נוספו לקבוצה: %s</string>
     <string name="group_removed">%s הוצא מהקבוצה</string>
     <string name="group_left">%s יצא מהקבוצה</string>
@@ -283,7 +283,7 @@
     <string name="group_ended">מנהל הקבוצה סגר אותה או הוציא אותך ממנה</string>
     <string name="group_closed_cant_send">הקבוצה סגורה, אי אפשר לשלוח בה הודעות</string>
     <string name="group_pending">ההודעה תגיע ל-%d משתתפים כשיהיו בטווח</string>
-    <string name="group_text_only">בקבוצה אפשר לשלוח רק טקסט ואימוג'ים</string>
+    <string name="group_text_only">בקבוצה אפשר לשלוח רק טקסט ואימוג\'ים</string>
     <string name="group_menu">אפשרויות הקבוצה</string>
     <string name="group_members">משתתפים</string>
     <string name="group_add_members">הוסף משתתפים</string>
@@ -294,9 +294,9 @@
     <string name="group_close">סגור את הקבוצה</string>
     <string name="group_leave">צא מהקבוצה</string>
     <string name="group_forget">מחק את הקבוצה</string>
-    <string name="group_close_confirm">לסגור את הקבוצה "%s"? כל המשתתפים יקבלו הודעה שהיא נסגרה.</string>
-    <string name="group_leave_confirm">לצאת מהקבוצה "%s"?</string>
-    <string name="group_forget_confirm">למחוק את הקבוצה "%s" ואת כל ההודעות שלה מהמכשיר?</string>
-    <string name="group_invite_fallback">צירפתי אותך לקבוצה "%s" בשליחה קלה. כדי לראות אותה כקבוצה צריך לעדכן את האפליקציה לגרסה החדשה.</string>
-    <string name="group_closed_fallback">הקבוצה "%s" נסגרה או שהוצאת ממנה.</string>
+    <string name="group_close_confirm">לסגור את הקבוצה \"%s\"? כל המשתתפים יקבלו הודעה שהיא נסגרה.</string>
+    <string name="group_leave_confirm">לצאת מהקבוצה \"%s\"?</string>
+    <string name="group_forget_confirm">למחוק את הקבוצה \"%s\" ואת כל ההודעות שלה מהמכשיר?</string>
+    <string name="group_invite_fallback">צירפתי אותך לקבוצה \"%s\" בשליחה קלה. כדי לראות אותה כקבוצה צריך לעדכן את האפליקציה לגרסה החדשה.</string>
+    <string name="group_closed_fallback">הקבוצה \"%s\" נסגרה או שהוצאת ממנה.</string>
 </resources>
