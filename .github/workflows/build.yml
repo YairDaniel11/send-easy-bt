@@ -3,9 +3,10 @@ name: build
 # בונה ומפרסם גרסה חדשה רק כשהקוד או סקריפטי הבנייה משתנים.
 # כל גרסה היא Release אחד: מתקין ה-Windows וה-APK של אנדרואיד יחד, עם אותו מספר גרסה.
 # שינוי ב-README, ברישיון או בקובצי תיעוד אחרים לא מפעיל את התהליך.
+# דחיפה לענף אחר (לא main) בונה APK ומתקין לבדיקה כקבצים מצורפים להרצה, בלי לפרסם גרסה.
 on:
   push:
-    branches: [main]
+    branches: ['**']
     paths:
       - 'src/**'
       - 'android/**'
@@ -151,6 +152,7 @@ jobs:
 
   release:
     needs: [android, build]
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4

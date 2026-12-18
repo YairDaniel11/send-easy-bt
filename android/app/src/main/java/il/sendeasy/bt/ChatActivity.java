@@ -70,6 +70,8 @@ public class ChatActivity extends Activity implements Events.Listener {
     private String address;
     private String deviceName;
     private String realName;
+    /** שיחת קבוצה (address = "grp:..."), או null בשיחה עם מכשיר. */
+    private Groups.Group group;
     private ListView list;
     private TextView emptyT, recT, recHintT, titleT, subT, avatarT, sendProgressT;
     private IconView micBtn, sendBtn, attachBtn, emoBtn;
@@ -158,12 +160,19 @@ public class ChatActivity extends Activity implements Events.Listener {
         final boolean announceNew = getIntent().getBooleanExtra(EXTRA_ANNOUNCE_NEW, false);
         if (announceNew && b == null) announceNewChat(); // אחרי recreate (החלפת סגנון) לא מכריזים שוב
         if (address == null) { finish(); return; }
-        BluetoothAdapter bt = BluetoothAdapter.getDefaultAdapter();
-        realName = address;
-        if (bt != null) {
-            try { realName = MainActivity.nameOf(bt.getRemoteDevice(address)); } catch (RuntimeException ignored) { }
+        if (Groups.isGroup(address)) {
+            group = Groups.get(this, address);
+            if (group == null) { finish(); return; }
+            realName = group.name;
+            deviceName = group.name;
+        } else {
+            BluetoothAdapter bt = BluetoothAdapter.getDefaultAdapter();
+            realName = address;
+            if (bt != null) {
+                try { realName = MainActivity.nameOf(bt.getRemoteDevice(address)); } catch (RuntimeException ignored) { }
+            }
+            deviceName = DeviceNames.resolve(this, address, realName);
         }
-        deviceName = DeviceNames.resolve(this, address, realName);
 
         root = findViewById(R.id.chatRoot);
         header = findViewById(R.id.chatHeader);
@@ -211,7 +220,12 @@ public class ChatActivity extends Activity implements Events.Listener {
 
         titleT.setText(Fmt.ltr(deviceName));
         subT.setText(R.string.chat_sub);
-        DeviceProfile.applyAvatar(avatarT, address, deviceName, 40);
+        if (group != null) {
+            updateGroupHeader();
+            UiKit.avatar(avatarT, deviceName, 40);
+        } else {
+            DeviceProfile.applyAvatar(avatarT, address, deviceName, 40);
+        }
 
         adapter = new Adapter();
         list.setAdapter(adapter);
@@ -487,8 +501,9 @@ public class ChatActivity extends Activity implements Events.Listener {
 
     /** בחירת סמיילי בסגנון הפשוט: שני סימנים בלבד, מוכנסים לשדה כטקסט רגיל. */
     private void showKpSmileys() {
-        final String[] codes = {":)", ":("};
-        final String[] shown = {Fmt.ltr(":)"), Fmt.ltr(":(")};
+        final String[] codes = Emoticons.CODES;
+        final String[] shown = new String[codes.length];
+        for (int i = 0; i < codes.length; i++) shown[i] = Emoticons.NAMES[i] + "  " + Fmt.ltr(codes[i]);
         new UiKit.ListDialog(this)
                 .setItems(shown, new DialogInterface.OnClickListener() {
                     @Override public void onClick(DialogInterface d, int which) { insertEmoticon(codes[which]); }
@@ -527,6 +542,16 @@ public class ChatActivity extends Activity implements Events.Listener {
     /** כשיש טקסט: כפתור שליחה; כשאין: מיקרופון. */
     private void updateActionButtons() {
         boolean has = input.getText().length() > 0;
+        if (group != null) { // בקבוצה רק טקסט: בלי מיקרופון וצירוף
+            sendBtn.setVisibility(View.VISIBLE);
+            micBtn.setVisibility(View.GONE);
+            attachBtn.setVisibility(View.GONE);
+            if (kpAttach != null) kpAttach.setVisibility(View.GONE);
+            if (kpMic != null) kpMic.setVisibility(View.GONE);
+            emoBtn.setNextFocusLeftId(R.id.chatSend);
+            if (micBtn.hasFocus() || attachBtn.hasFocus()) input.requestFocus();
+            return;
+        }
         sendBtn.setVisibility(has ? View.VISIBLE : View.GONE);
         micBtn.setVisibility(has ? View.GONE : View.VISIBLE);
         // סדר פיזי מימין לשמאל: צרף, שדה, שליחה (עם טקסט) או מיקרופון (בלי טקסט)
@@ -543,6 +568,12 @@ public class ChatActivity extends Activity implements Events.Listener {
         if (address == null) return;
         openAddress = address;
         Events.add(this);
+        if (group != null) {
+            Groups.Group g = Groups.get(this, address);
+            if (g != null) group = g;
+            updateGroupHeader();
+            Groups.flushAsync(this); // הזדמנות לשלוח הודעות שממתינות
+        }
         reload();
         flushReads();
         if (style == 2) { ui.removeCallbacks(kpBlink); ui.post(kpBlink); }
@@ -575,6 +606,10 @@ public class ChatActivity extends Activity implements Events.Listener {
         if (Events.PROGRESS.equals(kind)) { onRxProgress(arg); return; }
         if (address == null || !address.equals(arg)) return;
         if (Events.CHAT.equals(kind)) {
+            if (group != null) {
+                Groups.Group g = Groups.get(this, address);
+                if (g != null) { group = g; updateGroupHeader(); }
+            }
             reload();
             flushReads();
         } else if (Events.VOICE.equals(kind)) {
@@ -615,6 +650,7 @@ public class ChatActivity extends Activity implements Events.Listener {
         final Context app = getApplicationContext();
         ChatStore.markInboundSeen(app, address);
         BtService.refreshChatNotification(app); // מסיר מהסטטוס בר את ההתראות על הודעות שנקראו
+        if (group != null) return; // בקבוצה אין אישורי קריאה
         try {
             io.execute(new Runnable() {
                 @Override public void run() { sendPendingReads(app); }
@@ -985,6 +1021,7 @@ public class ChatActivity extends Activity implements Events.Listener {
     private void send() {
         final String typed = input.getText().toString().trim();
         if (typed.length() == 0) return;
+        if (group != null) { sendToGroup(typed); return; }
         // טיוטה שנשמרה קודם נשלחת יחד עם ההודעה הזו
         final String saved = Prefs.draft(getApplicationContext(), address);
         final String text = saved.length() == 0 ? typed : saved + "\n" + typed;
@@ -1020,6 +1057,166 @@ public class ChatActivity extends Activity implements Events.Listener {
                 }
             }
         });
+    }
+
+    // ------------------------------------------------------------ קבוצה
+
+    /** כותרת המשנה: המשתתפים (או שהקבוצה נסגרה). */
+    private void updateGroupHeader() {
+        if (group == null) return;
+        if (group.closed) { subT.setText(R.string.group_sub_closed); return; }
+        List<String> others = group.others();
+        StringBuilder sb = new StringBuilder(getString(R.string.chat_me));
+        for (String n : others) sb.append(", ").append(n);
+        subT.setText(sb.toString());
+    }
+
+    /** שליחה לקבוצה: ההודעה נשמרת מיד, והמסירה ממשיכה ברקע גם למי שלא בטווח כרגע. */
+    private void sendToGroup(final String text) {
+        if (group.closed) { Toast.makeText(this, R.string.group_closed_cant_send, Toast.LENGTH_LONG).show(); return; }
+        input.setText("");
+        input.requestFocus();
+        final Context app = getApplicationContext();
+        final Groups.Group g = group;
+        io.execute(new Runnable() {
+            @Override public void run() {
+                final int pending = Groups.send(app, g, text);
+                if (pending > 0) {
+                    runOnUiThread(new Runnable() {
+                        @Override public void run() {
+                            if (destroyed) return;
+                            Toast.makeText(ChatActivity.this, getString(R.string.group_pending, pending), Toast.LENGTH_LONG).show();
+                        }
+                    });
+                }
+            }
+        });
+    }
+
+    /** תפריט הקבוצה: משתתפים, הוספה/הוצאה (מנהל), יציאה או סגירה. */
+    private void showGroupMenu() {
+        final List<String> labels = new ArrayList<String>();
+        final List<Integer> ids = new ArrayList<Integer>();
+        labels.add(getString(R.string.group_members)); ids.add(0);
+        if (group.mine() && !group.closed) {
+            labels.add(getString(R.string.group_add_members)); ids.add(1);
+            if (!group.members.isEmpty()) { labels.add(getString(R.string.group_remove_member)); ids.add(2); }
+        }
+        if (!group.closed) { labels.add(getString(group.mine() ? R.string.group_close : R.string.group_leave)); ids.add(3); }
+        else { labels.add(getString(R.string.group_forget)); ids.add(4); }
+        new UiKit.ListDialog(this)
+                .setTitle(group.name)
+                .setItems(labels.toArray(new String[0]), new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int which) {
+                        int id = ids.get(which);
+                        if (id == 0) showGroupMembers();
+                        else if (id == 1) pickGroupMembers();
+                        else if (id == 2) pickMemberToRemove();
+                        else if (id == 3) confirmLeaveGroup();
+                        else confirmForgetGroup();
+                    }
+                })
+                .show();
+    }
+
+    private void showGroupMembers() {
+        StringBuilder sb = new StringBuilder();
+        sb.append(getString(R.string.chat_me));
+        if (group.mine()) sb.append(" (").append(getString(R.string.group_admin)).append(")");
+        if (!group.mine()) sb.append("\n").append(group.ownerName).append(" (").append(getString(R.string.group_admin)).append(")");
+        for (Groups.Member m : group.members) sb.append("\n").append(m.name);
+        new UiKit.Alert(this)
+                .setTitle(getString(R.string.group_members))
+                .setMessage(sb.toString())
+                .setPositiveButton(android.R.string.ok, null)
+                .create().show();
+    }
+
+    /** הוספת חברים: מכשירים מצומדים שעוד לא בקבוצה. */
+    private void pickGroupMembers() {
+        final List<String> addrs = new ArrayList<String>();
+        final List<String> names = new ArrayList<String>();
+        BluetoothAdapter bt = BluetoothAdapter.getDefaultAdapter();
+        try {
+            if (bt != null && bt.getBondedDevices() != null) {
+                for (BluetoothDevice d : bt.getBondedDevices()) {
+                    if (MainActivity.isAudio(d) || group.member(d.getAddress()) != null) continue;
+                    addrs.add(d.getAddress());
+                    names.add(DeviceNames.display(this, d));
+                }
+            }
+        } catch (SecurityException ignored) { }
+        if (addrs.isEmpty()) { Toast.makeText(this, R.string.group_no_more_devices, Toast.LENGTH_SHORT).show(); return; }
+        final boolean[] sel = new boolean[addrs.size()];
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.group_add_members)
+                .setMultiChoiceItems(names.toArray(new String[0]), sel, new DialogInterface.OnMultiChoiceClickListener() {
+                    @Override public void onClick(DialogInterface d, int which, boolean on) { sel[which] = on; }
+                })
+                .setPositiveButton(R.string.group_add_btn, new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int w) {
+                        final List<String> a = new ArrayList<String>(), n = new ArrayList<String>();
+                        for (int i = 0; i < sel.length; i++) if (sel[i]) { a.add(addrs.get(i)); n.add(names.get(i)); }
+                        if (a.isEmpty()) return;
+                        Groups.addMembers(getApplicationContext(), group, a, n);
+                        group = Groups.get(getApplicationContext(), address);
+                        updateGroupHeader();
+                        reload();
+                    }
+                })
+                .setNegativeButton(android.R.string.cancel, null)
+                .show();
+    }
+
+    private void pickMemberToRemove() {
+        final List<Groups.Member> ms = new ArrayList<Groups.Member>(group.members);
+        String[] names = new String[ms.size()];
+        for (int i = 0; i < names.length; i++) names[i] = ms.get(i).name;
+        new UiKit.ListDialog(this)
+                .setTitle(getString(R.string.group_remove_member))
+                .setItems(names, new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int which) {
+                        Groups.removeMember(getApplicationContext(), group, ms.get(which).address);
+                        group = Groups.get(getApplicationContext(), address);
+                        updateGroupHeader();
+                        reload();
+                    }
+                })
+                .show();
+    }
+
+    private void confirmLeaveGroup() {
+        UiKit.AlertDlg d = new UiKit.Alert(this)
+                .setMessage(getString(group.mine() ? R.string.group_close_confirm : R.string.group_leave_confirm, group.name))
+                .setPositiveButton(group.mine() ? R.string.group_close : R.string.group_leave, new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface x, int w) {
+                        Groups.leave(getApplicationContext(), group);
+                        group = Groups.get(getApplicationContext(), address);
+                        updateGroupHeader();
+                        reload();
+                    }
+                })
+                .setNegativeButton(android.R.string.cancel, null)
+                .create();
+        d.show();
+        android.widget.Button neg = d.getButton(DialogInterface.BUTTON_NEGATIVE);
+        if (neg != null) neg.requestFocus();
+    }
+
+    private void confirmForgetGroup() {
+        UiKit.AlertDlg d = new UiKit.Alert(this)
+                .setMessage(getString(R.string.group_forget_confirm, group.name))
+                .setPositiveButton(R.string.chat_delete_btn, new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface x, int w) {
+                        Groups.forget(getApplicationContext(), group);
+                        finish();
+                    }
+                })
+                .setNegativeButton(android.R.string.cancel, null)
+                .create();
+        d.show();
+        android.widget.Button neg = d.getButton(DialogInterface.BUTTON_NEGATIVE);
+        if (neg != null) neg.requestFocus();
     }
 
     /** ההודעה לא נשלחה: מציעים לשמור אותה כטיוטה שתישלח עם ההודעה הבאה. ביטול מחזיר את הטקסט לתיבה. */
@@ -1069,6 +1266,7 @@ public class ChatActivity extends Activity implements Events.Listener {
     // ------------------------------------------------------------ הקלטה
 
     private void toggleRecording() {
+        if (group != null) { Toast.makeText(this, R.string.group_text_only, Toast.LENGTH_SHORT).show(); return; }
         if (recorder.isRecording()) { stopRecordingAndSend(); return; }
         if (!Perms.has(this, Manifest.permission.RECORD_AUDIO)) {
             if (android.os.Build.VERSION.SDK_INT >= 23) requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_MIC);
@@ -1313,6 +1511,7 @@ public class ChatActivity extends Activity implements Events.Listener {
     // ------------------------------------------------------------ מקשים ותפריט
 
     private void showMenu() {
+        if (group != null) { showGroupChatMenu(); return; }
         final String[] items = {getString(R.string.chat_menu_style), getString(R.string.chat_menu_paste), getString(R.string.chat_delete), getString(R.string.menu_new_chat), getString(R.string.menu_other_chats)};
         new UiKit.ListDialog(this)
                 .setItems(items, new DialogInterface.OnClickListener() {
@@ -1333,6 +1532,23 @@ public class ChatActivity extends Activity implements Events.Listener {
                         } else {
                             showOtherChats();
                         }
+                    }
+                })
+                .show();
+    }
+
+    /** תפריט בשיחת קבוצה: הקבוצה, סגנון, הדבקה, מחיקת ההיסטוריה. */
+    private void showGroupChatMenu() {
+        final String[] items = {getString(R.string.group_menu), getString(R.string.chat_menu_style), getString(R.string.chat_menu_paste), getString(R.string.chat_delete)};
+        new UiKit.ListDialog(this)
+                .setItems(items, new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int which) {
+                        if (which == 0) showGroupMenu();
+                        else if (which == 1) chooseStyle();
+                        else if (which == 2) pasteFromClipboard();
+                        else ChatStore.confirmDelete(ChatActivity.this, address, deviceName, new Runnable() {
+                            @Override public void run() { reload(); }
+                        });
                     }
                 })
                 .show();
@@ -1403,6 +1619,7 @@ public class ChatActivity extends Activity implements Events.Listener {
 
     /** תמונה שהודבקה: העתקה לקובץ זמני ברקע (עם הגבלת גודל), תצוגה מקדימה ואישור, ואז שליחה כתמונה רגילה מהצ'אט. */
     private void onImagePasted(final Uri uri) {
+        if (group != null) { Toast.makeText(this, R.string.group_text_only, Toast.LENGTH_SHORT).show(); return; }
         final String name = imageNameOf(uri);
         if (name == null) { Toast.makeText(this, R.string.paste_failed, Toast.LENGTH_LONG).show(); return; }
         if (picSending) { Toast.makeText(this, R.string.sending_pics_busy, Toast.LENGTH_SHORT).show(); return; }
@@ -1487,11 +1704,10 @@ public class ChatActivity extends Activity implements Events.Listener {
         if (b != null) b.requestFocus();
     }
 
-    /** דיאלוג בחירת אייקון רגש: חמש שורות (ציור ושם); בחירה מכניסה את הקוד בסמן. */
+    /** דיאלוג בחירת אייקון רגש: שורה לכל אייקון (ציור ושם); בחירה מכניסה את הקוד בסמן. */
     private void showEmoticons() {
         if (style == 2) { showKpSmileys(); return; }
-        final String[] names = {getString(R.string.emo_happy), getString(R.string.emo_sad), getString(R.string.emo_like),
-                getString(R.string.emo_dislike), getString(R.string.emo_pray)};
+        final String[] names = Emoticons.NAMES;
         final int sz = UiKit.dp(this, 34);
         android.widget.ArrayAdapter<String> ad = new android.widget.ArrayAdapter<String>(this, android.R.layout.simple_list_item_1, names) {
             @Override public View getView(int pos, View convert, ViewGroup parent) {
@@ -1541,6 +1757,7 @@ public class ChatActivity extends Activity implements Events.Listener {
 
     /** צירוף: במכשיר מגע עם מצלמה אפשר לבחור בין קובץ למצלמה; אחרת בורר הקבצים. */
     private void onAttach() {
+        if (group != null) { Toast.makeText(this, R.string.group_text_only, Toast.LENGTH_SHORT).show(); return; }
         boolean cam = getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_TOUCHSCREEN)
                 && getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_CAMERA);
         if (!cam) { FilePicker.pick(this); return; }
@@ -1693,7 +1910,7 @@ public class ChatActivity extends Activity implements Events.Listener {
 
     private void showSelectable(final ChatStore.Msg m) {
         TextView t = new TextView(this);
-        t.setText(m.text);
+        t.setText(bodyOf(m));
         t.setTextSize(18);
         t.setPadding(UiKit.dp(this, 18), UiKit.dp(this, 14), UiKit.dp(this, 18), UiKit.dp(this, 6));
         if (android.os.Build.VERSION.SDK_INT >= 11) t.setTextIsSelectable(true);
@@ -1712,7 +1929,7 @@ public class ChatActivity extends Activity implements Events.Listener {
     private void copyMsg(ChatStore.Msg m) {
         try {
             android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
-            cm.setPrimaryClip(android.content.ClipData.newPlainText("msg", m.text));
+            cm.setPrimaryClip(android.content.ClipData.newPlainText("msg", bodyOf(m)));
             android.widget.Toast.makeText(this, "ההודעה הועתקה", android.widget.Toast.LENGTH_SHORT).show();
         } catch (Exception ignored) { }
     }
@@ -1751,15 +1968,33 @@ public class ChatActivity extends Activity implements Events.Listener {
             return row;
         }
         if (m.isPic()) return picView(m);
-        TextView t = text(ChatStore.T_FILE.equals(m.kind) ? "[קובץ] " + m.text : m.text, cText, 16);
-        if (ChatStore.T_TEXT.equals(m.kind)) t.setText(Emoticons.render(this, m.text, t.getTextSize()));
+        String body = bodyOf(m);
+        TextView t = text(ChatStore.T_FILE.equals(m.kind) ? "[קובץ] " + body : body, cText, 16);
+        if (ChatStore.T_TEXT.equals(m.kind)) t.setText(Emoticons.render(this, body, t.getTextSize()));
+        if (isSystem(m)) { t.setTextColor(cSub); t.setTypeface(null, android.graphics.Typeface.ITALIC); }
         // הודעה בלי אותיות (רק אימוג'י/סימנים) נחשבת LTR ונדבקת שמאלה: מכריחים כיוון RTL כמו שאר הממשק
-        if (android.os.Build.VERSION.SDK_INT >= 17 && !hasLetter(m.text)) t.setTextDirection(View.TEXT_DIRECTION_RTL);
+        if (android.os.Build.VERSION.SDK_INT >= 17 && !hasLetter(body)) t.setTextDirection(View.TEXT_DIRECTION_RTL);
         // רוחב מפורש לפי הטקסט: במכשירים ישנים wrap_content בתוך בועה היה מצמצם את הטקסט למילה אחת
         int maxW = Math.min(UiKit.dp(this, 270), getResources().getDisplayMetrics().widthPixels - UiKit.dp(this, 90));
         int want = (int) Math.ceil(android.text.Layout.getDesiredWidth(t.getText(), t.getPaint())) + UiKit.dp(this, 4);
         t.setLayoutParams(new LinearLayout.LayoutParams(Math.min(want, maxW), ViewGroup.LayoutParams.WRAP_CONTENT));
         return t;
+    }
+
+    /** שם הכותב של הודעה נכנסת בקבוצה ("" = הודעת מערכת); null מחוץ לקבוצה ובהודעות שלי. */
+    private String authorOf(ChatStore.Msg m) {
+        if (group == null || m == null || m.out || !ChatStore.T_TEXT.equals(m.kind)) return null;
+        return Groups.author(m.text);
+    }
+
+    private boolean isSystem(ChatStore.Msg m) {
+        String a = authorOf(m);
+        return a != null && a.length() == 0;
+    }
+
+    /** טקסט ההודעה בלי שם הכותב (בקבוצה). */
+    private String bodyOf(ChatStore.Msg m) {
+        return group != null && !m.out && ChatStore.T_TEXT.equals(m.kind) ? Groups.body(m.text) : m.text;
     }
 
     private static boolean hasLetter(String s) {
@@ -1840,6 +2075,12 @@ public class ChatActivity extends Activity implements Events.Listener {
         bubble.setPadding(UiKit.dp(this, 11), UiKit.dp(this, 7), UiKit.dp(this, 11), UiKit.dp(this, 5));
         int color = m.out ? cMine : cTheirs;
         bubble.setBackgroundDrawable(sel ? UiKit.rect(this, color, 14, cAccent, 3) : UiKit.rect(this, color, 14));
+        String author = authorOf(m);
+        if (author != null && author.length() > 0) { // בקבוצה: שם הכותב מעל ההודעה
+            TextView an = text(Fmt.ltr(author), cAccent, 13);
+            an.setTypeface(null, android.graphics.Typeface.BOLD);
+            bubble.addView(an);
+        }
         bubble.addView(content(m));
         TextView time = text("", cSub, 11);
         time.setText(timeWithTicks(m, true));
@@ -1858,9 +2099,10 @@ public class ChatActivity extends Activity implements Events.Listener {
     private View kpRow(ChatStore.Msg m, boolean sel) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.VERTICAL);
-        String who = (m.out ? getString(R.string.chat_me) : Fmt.ltr(deviceName)) + ": ";
+        String author = authorOf(m);
+        String who = isSystem(m) ? "" : (m.out ? getString(R.string.chat_me) : Fmt.ltr(author != null ? author : deviceName)) + ": ";
         SpannableStringBuilder sb = new SpannableStringBuilder(who);
-        sb.setSpan(new StyleSpan(android.graphics.Typeface.BOLD), 0, who.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        if (who.length() > 0) sb.setSpan(new StyleSpan(android.graphics.Typeface.BOLD), 0, who.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         String body;
         boolean underline = false;
         if (m.isVoice()) {
@@ -1873,7 +2115,7 @@ public class ChatActivity extends Activity implements Events.Listener {
         } else if (ChatStore.T_FILE.equals(m.kind)) {
             body = getString(R.string.kp_file, m.text);
         } else {
-            body = m.text;
+            body = bodyOf(m);
         }
         int bs = sb.length();
         sb.append(body);
@@ -1902,11 +2144,13 @@ public class ChatActivity extends Activity implements Events.Listener {
     }
 
     private View gcRow(ChatStore.Msg m, ChatStore.Msg prev, boolean sel) {
-        boolean grouped = prev != null && prev.out == m.out && (m.time - prev.time) < 6 * 60 * 1000;
+        String author = authorOf(m);
+        boolean grouped = prev != null && prev.out == m.out && (m.time - prev.time) < 6 * 60 * 1000
+                && (author == null || author.equals(authorOf(prev))) && !isSystem(m);
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setPadding(UiKit.dp(this, 14), UiKit.dp(this, grouped ? 1 : 10), UiKit.dp(this, 14), UiKit.dp(this, 1));
-        String who = m.out ? getString(R.string.chat_me) : deviceName;
+        String who = m.out ? getString(R.string.chat_me) : author != null && author.length() > 0 ? author : deviceName;
         TextView av = new TextView(this);
         LinearLayout.LayoutParams al = new LinearLayout.LayoutParams(UiKit.dp(this, 36), UiKit.dp(this, 36));
         al.rightMargin = UiKit.dp(this, 10);

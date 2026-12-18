@@ -155,6 +155,7 @@ final class Connector {
                 sock.connect();
                 Session s = new Session(sock.getInputStream(), sock.getOutputStream(), sock,
                         Prefs.deviceId(ctx), myName(ctx), tmpDir(ctx), l);
+                s.groupHandler = Groups.handler(ctx, dev.getAddress()); // הודעות קבוצה יכולות להגיע גם בחיבור שפתחנו
                 s.start();
                 if (!s.awaitHello(8000)) {
                     s.close();

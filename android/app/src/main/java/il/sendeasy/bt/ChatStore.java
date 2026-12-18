@@ -142,7 +142,8 @@ final class ChatStore {
     }
 
     /** מחליף את הקובץ כולו (קורא את הכל, משנה לפי mode, וכותב רק אם משהו השתנה). מחזיר את מספר ההודעות ששונו. */
-    private static final int M_OUT_READ = 1, M_IN_PENDING = 2, M_IN_SENT = 3, M_OUT_DELIVERED = 4, M_REMOVE = 5, M_SET_ID = 6;
+    private static final int M_OUT_READ = 1, M_IN_PENDING = 2, M_IN_SENT = 3, M_OUT_DELIVERED = 4, M_REMOVE = 5, M_SET_ID = 6,
+            M_OUT_DELIVERED_ID = 7;
     /** READ שהגיע לפני ששמרנו את ההודעה היוצאת (מרוץ קצר): ייושם ב-add. */
     private static final java.util.LinkedHashSet<Long> EARLY = new java.util.LinkedHashSet<Long>();
 
@@ -165,6 +166,8 @@ final class ChatStore {
                 all.remove(i--); changed++;
             } else if (mode == M_SET_ID && m.out && key != null && key.equals(m.text) && m.msgId == 0) {
                 all.set(i, new Msg(m.time, true, m.kind, m.text, id, EARLY.remove(id) ? S_READ : m.status)); changed++;
+            } else if (mode == M_OUT_DELIVERED_ID && m.out && id != 0 && m.msgId == id && S_SENT.equals(m.status)) {
+                all.set(i, m.withStatus(S_DELIVERED)); changed++;
             } else if (mode == M_IN_SENT && !m.out && id != 0 && m.msgId == id && S_READ_PENDING.equals(m.status)) {
                 all.set(i, m.withStatus(S_READ)); changed++;
             }
@@ -192,6 +195,11 @@ final class ChatStore {
     /** תמונה יוצאת (לפי שם הקובץ) נמסרה: ✓ הופך ל-✓✓. */
     static void markDelivered(Context c, String address, String fileName) {
         rewrite(c, address, M_OUT_DELIVERED, 0, fileName);
+    }
+
+    /** הודעה יוצאת (לפי msgId) נמסרה לכל הנמענים (קבוצות): ✓ הופך ל-✓✓. */
+    static boolean markOutDelivered(Context c, String address, long msgId) {
+        return rewrite(c, address, M_OUT_DELIVERED_ID, msgId) > 0;
     }
 
     /** מצמיד לתמונה/הקלטה יוצאת את מזהה ההעברה, כדי שאישור קריאה (READ) יסמן אותה כנקראה. */
@@ -238,10 +246,12 @@ final class ChatStore {
                 try { n = Integer.parseInt(b.substring(dot + 1)); } catch (NumberFormatException e) { continue; }
                 b = b.substring(0, dot);
             }
-            if (b.length() != 12 || n != threadPrefs(c).getInt(b, 1)) continue; // רק השיחה הפעילה
+            boolean group = b.length() == 19 && b.startsWith("grp"); // שיחת קבוצה: "grp" + 16 תווים
+            if ((b.length() != 12 && !group) || n != threadPrefs(c).getInt(b, 1)) continue; // רק השיחה הפעילה
             int cnt = 0;
             for (Msg m : loadFile(f)) if (!m.out && S_UNREAD.equals(m.status)) cnt++;
             if (cnt == 0) continue;
+            if (group) { out.put(Groups.PREFIX + b.substring(3), cnt); continue; }
             StringBuilder addr = new StringBuilder();
             for (int i = 0; i < 12; i += 2) { if (i > 0) addr.append(':'); addr.append(b.substring(i, i + 2).toUpperCase()); }
             out.put(addr.toString(), cnt);

@@ -256,6 +256,7 @@ public class BtService extends Service {
             Session s = new Session(sock.getInputStream(), sock.getOutputStream(), sock,
                     Prefs.deviceId(this), Connector.myName(this), Connector.tmpDir(this), new Incoming(address, deviceName(dev)));
             final String devName = deviceName(dev);
+            s.groupHandler = Groups.handler(this, address);
             s.wifiHandler = new Session.WifiHandler() {
                 @Override public WifiLink.Offer onWifiRequest() {
                     final WifiLink.Listener l = WifiLink.listen();
@@ -268,6 +269,7 @@ public class BtService extends Service {
                                 WifiLink.Channel ch = new WifiLink.Channel(sock, l.offer.key, false);
                                 Session ws = new Session(ch.in, ch.out, sock, Prefs.deviceId(BtService.this), Connector.myName(BtService.this),
                                         Connector.tmpDir(BtService.this), new Incoming(address, devName));
+                                ws.groupHandler = Groups.handler(BtService.this, address);
                                 sessions.put(ws, Boolean.TRUE);
                                 sessionStarted();
                                 ws.start();
@@ -301,6 +303,7 @@ public class BtService extends Service {
             BY_ADDRESS.put(address, s);
             sessionStarted();
             s.start();
+            Groups.onDeviceSeen(this, address); // המכשיר בטווח: שולחים לו הודעות קבוצה שממתינות
         } catch (IOException e) {
             try { sock.close(); } catch (IOException ignored) { }
         }
@@ -637,7 +640,8 @@ public class BtService extends Service {
         String t, x;
         if (un.size() == 1) {
             target = un.keySet().iterator().next();
-            t = title != null ? title : c.getString(R.string.rx_text, DeviceNames.resolve(c, target, target));
+            Groups.Group grp = Groups.isGroup(target) ? Groups.get(c, target) : null;
+            t = title != null ? title : grp != null ? grp.name : c.getString(R.string.rx_text, DeviceNames.resolve(c, target, target));
             x = total > 1 ? c.getString(R.string.chat_notif_many, total) + (text != null ? ": " + text : "")
                     : (text != null ? text : c.getString(R.string.rx_new_message));
         } else {
@@ -661,6 +665,20 @@ public class BtService extends Service {
         if (Build.VERSION.SDK_INT < 26) b.setDefaults(sound ? (Notification.DEFAULT_SOUND | Notification.DEFAULT_LIGHTS) : 0);
         if (!alert) b.setOnlyAlertOnce(true);
         try { nm.notify(ID_CHAT, b.build()); } catch (RuntimeException ignored) { }
+    }
+
+    /** הודעה בקבוצה: התראה (אם ההתראות פעילות והשיחה לא פתוחה בחזית), ורטט לפי ההגדרות. */
+    static void notifyGroup(Context c, String key, String title, String text) {
+        Context app = c.getApplicationContext();
+        if (!Prefs.notifyEvents(app)) return;
+        if (key.equals(ChatActivity.openAddress)) return;
+        postChatNotification(app, title, text, true);
+        if (Prefs.notifyVibrate(app)) {
+            try {
+                android.os.Vibrator v = (android.os.Vibrator) app.getSystemService(Context.VIBRATOR_SERVICE);
+                if (v != null) v.vibrate(400);
+            } catch (RuntimeException ignored) { }
+        }
     }
 
     /** הצ'אט נקרא: מעדכן את ההתראה המאוחדת, או מסיר אותה אם לא נשאר מה לקרוא. */

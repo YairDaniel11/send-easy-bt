@@ -125,8 +125,8 @@ final class Session {
         byte[] nm = utf8Limit(myName, 64);
         byte[] hello = new byte[1 + 2 + 16 + 1 + nm.length];
         hello[0] = (byte) Protocol.VERSION;
-        // caps (2 בייט): ביט 0 = קישור וויפי, ביט 1 = יכול לארח נקודה חמה (אנדרואיד 8 ומעלה)
-        hello[2] = (byte) (WifiLink.CAP | (android.os.Build.VERSION.SDK_INT >= 26 ? 2 : 0));
+        // caps (2 בייט): ביט 0 = קישור וויפי, ביט 1 = יכול לארח נקודה חמה (אנדרואיד 8 ומעלה), ביט 3 = קבוצות
+        hello[2] = (byte) (WifiLink.CAP | (android.os.Build.VERSION.SDK_INT >= 26 ? 2 : 0) | Protocol.CAP_GROUPS);
         System.arraycopy(myId, 0, hello, 3, 16);
         hello[19] = (byte) nm.length;
         System.arraycopy(nm, 0, hello, 20, nm.length);
@@ -239,6 +239,7 @@ final class Session {
             case Protocol.T_NEWCHAT:
                 if (newChatHandler != null) newChatHandler.run();
                 break;
+            case Protocol.T_GROUP: onGroup(p); break;
             case Protocol.T_READ:
                 if (p.length >= 8) listener.onRead(this, getLong(p, 0));
                 break;
@@ -316,6 +317,23 @@ final class Session {
         peerName = new String(p, 20, nl, UTF8);
         helloLatch.countDown();
         listener.onHello(this);
+    }
+
+    /** הודעת קבוצה: מאשרים רק אם יש מי שמטפל בה (חיבור יוצא בלי מטפל לא מאשר, והשולח ינסה שוב). */
+    private void onGroup(byte[] p) throws IOException {
+        if (p.length < 8) return;
+        long id = getLong(p, 0);
+        int n = p.length - 8;
+        if (n > Protocol.MAX_TEXT_BYTES + 4096) return;
+        GroupHandler h = groupHandler;
+        if (h == null) return;
+        boolean ok;
+        try {
+            ok = h.onGroup(this, id, new String(p, 8, n, UTF8));
+        } catch (RuntimeException e) {
+            ok = false;
+        }
+        if (ok) send(Protocol.T_ACK, longBytes(id), null, 0, 0);
     }
 
     private void onText(byte[] p) throws IOException {
@@ -491,11 +509,30 @@ final class Session {
 
     /** כמו sendText, אך מחזיר את msgId של ההודעה שנמסרה (לאישור קריאה), או 0 אם לא התקבל אישור בזמן. */
     long sendTextWithId(String text) throws IOException, InterruptedException {
+        return sendWithAck(Protocol.T_TEXT, text, Protocol.MAX_TEXT_BYTES);
+    }
+
+    /** שולח הודעת קבוצה (JSON) וממתין לאישור. מחזיר את msgId, או 0 אם לא התקבל אישור בזמן. */
+    long sendGroup(String json) throws IOException, InterruptedException {
+        return sendWithAck(Protocol.T_GROUP, json, Protocol.MAX_TEXT_BYTES + 4096);
+    }
+
+    /** הצד השני מכיר קבוצות (לפי HELLO). */
+    boolean supportsGroups() { return (peerCaps & Protocol.CAP_GROUPS) != 0; }
+
+    /** מופעל בשרשור הקריאה כשמגיעה הודעת קבוצה. true = התקבלה (נשלח ACK). חייב לחזור מהר. */
+    interface GroupHandler {
+        boolean onGroup(Session s, long msgId, String json);
+    }
+
+    volatile GroupHandler groupHandler;
+
+    private long sendWithAck(int type, String text, int max) throws IOException, InterruptedException {
         byte[] t = text.getBytes(UTF8);
-        if (t.length > Protocol.MAX_TEXT_BYTES) throw new IOException("ההודעה ארוכה מדי");
+        if (t.length > max) throw new IOException("ההודעה ארוכה מדי");
         long id = newId();
         acks.clear();
-        send(Protocol.T_TEXT, longBytes(id), t, 0, t.length);
+        send(type, longBytes(id), t, 0, t.length);
         long end = System.currentTimeMillis() + 10000;
         while (System.currentTimeMillis() < end) {
             if (closed.get()) throw new IOException("החיבור נסגר");

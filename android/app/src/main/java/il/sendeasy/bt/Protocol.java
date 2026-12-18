@@ -24,6 +24,10 @@ final class Protocol {
     static final int T_READ = 0x12;
     /** הצד השני פתח שיחה חדשה (צ'אט חדש) איתנו. */
     static final int T_NEWCHAT = 0x13;
+    /** הודעת קבוצה: msgId(8) + JSON ב-UTF-8 (ראה PROTOCOL.md). המקבל מאשר ב-ACK. */
+    static final int T_GROUP = 0x14;
+    /** ביט ב-caps של HELLO: המכשיר מכיר קבוצות (T_GROUP). */
+    static final int CAP_GROUPS = 8;
     static final int T_FILE_OFFER = 0x20;
     static final int T_FILE_ACCEPT = 0x21;
     static final int T_FILE_REJECT = 0x22;

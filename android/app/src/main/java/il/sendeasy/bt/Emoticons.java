@@ -17,10 +17,36 @@ import java.util.List;
 final class Emoticons {
     private Emoticons() {}
 
-    /** אינדקס = סוג האייקון ב-EmoticonDrawable. */
-    static final String[] CODES = {":)", ":(", ":+1:", ":-1:", ":pray:"};
-    /** סדר בדיקה: הארוכים קודם. */
-    private static final int[] ORDER = {4, 2, 3, 0, 1};
+    /**
+     * אינדקס = סוג האייקון ב-EmoticonDrawable. חמשת הראשונים הם המקוריים (גם בגרסאות ישנות);
+     * החדשים בצורה :שם: כדי שלא ייתפסו בטעות בטקסט רגיל. הרשימה זהה לזו שבתוכנה למחשב (Emoticons.cs).
+     */
+    static final String[] CODES = {
+            ":)", ":(", ":+1:", ":-1:", ":pray:",
+            ":laugh:", ":smile:", ":wink:", ":shy:", ":sweat:", ":cool:", ":think:", ":wow:",
+            ":cry:", ":angry:", ":sleep:", ":hug:",
+            ":heart:", ":ok:", ":clap:", ":strong:", ":wave:", ":check:", ":x:", ":100:", ":fire:", ":star:",
+            ":party:", ":gift:", ":cake:", ":flower:", ":candle:", ":book:", ":phone:", ":clock:", ":sun:"};
+    /** השמות בעברית, באותו סדר. */
+    static final String[] NAMES = {
+            "שמח", "עצוב", "לייק", "דיסלייק", "תודה",
+            "צוחק עד דמעות", "חיוך רחב", "קריצה", "מסמיק", "חיוך נבוך", "מגניב", "חושב", "מופתע",
+            "בוכה", "כועס", "ישן", "חיבוק",
+            "לב", "בסדר גמור", "מחיאות כפיים", "חזק", "נפנוף שלום", "וי", "איקס", "מאה אחוז", "אש", "כוכב",
+            "מסיבה", "מתנה", "עוגה", "פרח", "נר", "ספר", "טלפון", "שעון", "שמש"};
+    /** סדר בדיקה: הארוכים קודם (כדי ש-:+1: לא ייתפס חלקית). */
+    private static final int[] ORDER = order();
+
+    private static int[] order() {
+        Integer[] idx = new Integer[CODES.length];
+        for (int i = 0; i < idx.length; i++) idx[i] = i;
+        java.util.Arrays.sort(idx, new java.util.Comparator<Integer>() {
+            @Override public int compare(Integer a, Integer b) { return CODES[b].length() - CODES[a].length(); }
+        });
+        int[] out = new int[idx.length];
+        for (int i = 0; i < out.length; i++) out[i] = idx[i];
+        return out;
+    }
 
     /** ImageSpan שלנו, כדי שאפשר יהיה להסיר רק אותו מהשדה. */
     static final class EmoSpan extends ImageSpan {

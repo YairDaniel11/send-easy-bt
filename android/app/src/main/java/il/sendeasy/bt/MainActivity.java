@@ -41,6 +41,8 @@ public class MainActivity extends Activity implements Events.Listener {
     private TextView pickHint;
     private TextView updateBar;
     private final List<BluetoothDevice> devices = new ArrayList<BluetoothDevice>();
+    /** קבוצות הצ'אט, ברשימה אחרי המכשירים (לא בבחירת מכשיר לשליחת קבצים). */
+    private final List<Groups.Group> groupRows = new ArrayList<Groups.Group>();
     private DeviceAdapter adapter;
     /** מספר הודעות שלא נקראו לכל מכשיר (לפי כתובת). מתעדכן ב-reload וב-Events.CHAT. */
     private final java.util.HashMap<String, Integer> unreadMap = new java.util.HashMap<String, Integer>();
@@ -78,10 +80,17 @@ public class MainActivity extends Activity implements Events.Listener {
         ((TextView) findViewById(R.id.logo)).setText("BT");
         ((TextView) findViewById(R.id.logo)).setBackgroundDrawable(UiKit.rect(this, 0x33FFFFFF, 14));
         list.setOnItemClickListener(new AdapterView.OnItemClickListener() {
-            @Override public void onItemClick(AdapterView<?> p, View v, int pos, long id) { onDevice(devices.get(pos)); }
+            @Override public void onItemClick(AdapterView<?> p, View v, int pos, long id) {
+                if (pos >= devices.size()) { openGroup(pos - devices.size()); return; }
+                onDevice(devices.get(pos));
+            }
         });
         list.setOnItemLongClickListener(new AdapterView.OnItemLongClickListener() {
-            @Override public boolean onItemLongClick(AdapterView<?> p, View v, int pos, long id) { showDeviceMenu(devices.get(pos)); return true; }
+            @Override public boolean onItemLongClick(AdapterView<?> p, View v, int pos, long id) {
+                if (pos >= devices.size()) { openGroup(pos - devices.size()); return true; }
+                showDeviceMenu(devices.get(pos));
+                return true;
+            }
         });
 
         updateBar = (TextView) findViewById(R.id.updateBar);
@@ -355,6 +364,81 @@ public class MainActivity extends Activity implements Events.Listener {
             int n = ChatStore.unread(this, d.getAddress());
             if (n > 0) unreadMap.put(d.getAddress(), n);
         }
+        groupRows.clear();
+        if (widgetMode == null && pendingShare == null) groupRows.addAll(Groups.all(this));
+        for (Groups.Group g : groupRows) {
+            int n = ChatStore.unread(this, g.key());
+            if (n > 0) unreadMap.put(g.key(), n);
+        }
+    }
+
+    private void openGroup(int i) {
+        if (i >= 0 && i < groupRows.size()) openChat(groupRows.get(i).key());
+    }
+
+    /** קבוצה חדשה: שם, ואז בחירת המשתתפים מהמכשירים המצומדים. */
+    private void showNewGroup() {
+        if (devices.isEmpty()) { Toast.makeText(this, R.string.main_no_devices, Toast.LENGTH_SHORT).show(); return; }
+        final android.widget.EditText et = new android.widget.EditText(this);
+        et.setSingleLine(true);
+        et.setInputType(android.text.InputType.TYPE_CLASS_TEXT);
+        et.setHint(R.string.group_name_hint);
+        UiKit.AlertDlg dlg = new UiKit.Alert(this)
+                .setTitle(R.string.group_new_title)
+                .setView(et)
+                .setPositiveButton(R.string.group_next, new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int w) {
+                        String name = et.getText().toString().trim();
+                        if (name.length() == 0) name = getString(R.string.group_default_name);
+                        pickNewGroupMembers(name);
+                    }
+                })
+                .setNegativeButton(R.string.act_cancel, null)
+                .create();
+        dlg.show();
+        et.requestFocus();
+    }
+
+    private void pickNewGroupMembers(final String name) {
+        final List<BluetoothDevice> devs = new ArrayList<BluetoothDevice>(devices);
+        final boolean[] sel = new boolean[devs.size()];
+        LinearLayout body = pageBody();
+        TextView hint = new TextView(this);
+        hint.setText(R.string.group_pick_hint);
+        hint.setTextSize(14);
+        hint.setTextColor(UiKit.attr(this, R.attr.sbTextSecondary));
+        hint.setPadding(UiKit.dp(this, 4), UiKit.dp(this, 10), UiKit.dp(this, 4), UiKit.dp(this, 8));
+        body.addView(hint);
+        LinearLayout c = card();
+        for (int i = 0; i < sel.length; i++) {
+            final int idx = i;
+            String label = DeviceNames.display(this, devs.get(i)) + (isComputer(devs.get(i)) ? "  ·  מחשב" : "");
+            addRow(c, switchRow(label, false, new UiKit.ToggleView.Listener() {
+                @Override public void onChanged(boolean on) { sel[idx] = on; }
+            }));
+        }
+        body.addView(c);
+        final android.app.Dialog[] holder = new android.app.Dialog[1];
+        TextView create = UiKit.actionButton(this, getString(R.string.group_create_btn), new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                List<String> addrs = new ArrayList<String>(), names = new ArrayList<String>();
+                for (int i = 0; i < sel.length; i++) {
+                    if (!sel[i]) continue;
+                    addrs.add(devs.get(i).getAddress());
+                    names.add(DeviceNames.display(MainActivity.this, devs.get(i)));
+                }
+                if (addrs.isEmpty()) { Toast.makeText(MainActivity.this, R.string.group_pick_some, Toast.LENGTH_SHORT).show(); return; }
+                Groups.Group g = Groups.create(getApplicationContext(), name, addrs, names);
+                if (holder[0] != null) holder[0].dismiss();
+                loadUnread();
+                adapter.notifyDataSetChanged();
+                openChat(g.key());
+            }
+        });
+        LinearLayout.LayoutParams cl = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        cl.setMargins(0, UiKit.dp(this, 14), 0, UiKit.dp(this, 14));
+        body.addView(create, cl);
+        holder[0] = pageDialog(getString(R.string.group_new_title) + ": " + name, body);
     }
 
     private void showEmpty(String msg) {
@@ -449,18 +533,29 @@ public class MainActivity extends Activity implements Events.Listener {
     }
 
     private final class DeviceAdapter extends BaseAdapter {
-        @Override public int getCount() { return devices.size(); }
-        @Override public Object getItem(int i) { return devices.get(i); }
+        @Override public int getCount() { return devices.size() + groupRows.size(); }
+        @Override public Object getItem(int i) { return i < devices.size() ? devices.get(i) : groupRows.get(i - devices.size()); }
         @Override public long getItemId(int i) { return i; }
         @Override public View getView(int pos, View convert, ViewGroup parent) {
             View v = convert != null ? convert : LayoutInflater.from(MainActivity.this).inflate(R.layout.row_item, parent, false);
-            BluetoothDevice d = devices.get(pos);
-            String name = DeviceNames.display(MainActivity.this, d);
-            ((TextView) v.findViewById(R.id.rowTitle)).setText(name);
-            ((TextView) v.findViewById(R.id.rowSub)).setText(Fmt.ltr(d.getAddress()) + (isComputer(d) ? "  ·  מחשב" : ""));
-            DeviceProfile.applyAvatar((TextView) v.findViewById(R.id.avatar), d.getAddress(), name, 48);
+            String key;
+            if (pos < devices.size()) {
+                BluetoothDevice d = devices.get(pos);
+                String name = DeviceNames.display(MainActivity.this, d);
+                key = d.getAddress();
+                ((TextView) v.findViewById(R.id.rowTitle)).setText(name);
+                ((TextView) v.findViewById(R.id.rowSub)).setText(Fmt.ltr(d.getAddress()) + (isComputer(d) ? "  ·  מחשב" : ""));
+                DeviceProfile.applyAvatar((TextView) v.findViewById(R.id.avatar), d.getAddress(), name, 48);
+            } else {
+                Groups.Group g = groupRows.get(pos - devices.size());
+                key = g.key();
+                ((TextView) v.findViewById(R.id.rowTitle)).setText(g.name);
+                ((TextView) v.findViewById(R.id.rowSub)).setText(g.closed ? getString(R.string.group_sub_closed)
+                        : getString(R.string.group_row_sub, g.others().size() + 1));
+                UiKit.avatar((TextView) v.findViewById(R.id.avatar), g.name, 48);
+            }
             TextView badge = (TextView) v.findViewById(R.id.rowBadge);
-            Integer un = unreadMap.get(d.getAddress());
+            Integer un = unreadMap.get(key);
             if (un != null && un > 0) {
                 badge.setText(un == 1 ? getString(R.string.unread_one) : getString(R.string.unread_n, un));
                 badge.setBackgroundDrawable(UiKit.rect(MainActivity.this, 0xFF1B9E4B, 12));
@@ -1030,6 +1125,7 @@ public class MainActivity extends Activity implements Events.Listener {
         final String[] items = {
                 getString(R.string.menu_settings),
                 getString(R.string.menu_new_chat),
+                getString(R.string.menu_new_group),
                 getString(R.string.menu_bt_devices),
                 getString(R.string.menu_files_history),
                 getString(R.string.menu_about)};
@@ -1038,8 +1134,9 @@ public class MainActivity extends Activity implements Events.Listener {
                     @Override public void onClick(DialogInterface dlg, int which) {
                         if (which == 0) showSettings();
                         else if (which == 1) showNewChat();
-                        else if (which == 2) openBluetoothSettings();
-                        else if (which == 3) showFilesHistory();
+                        else if (which == 2) showNewGroup();
+                        else if (which == 3) openBluetoothSettings();
+                        else if (which == 4) showFilesHistory();
                         else showAbout();
                     }
                 })
@@ -1144,6 +1241,7 @@ public class MainActivity extends Activity implements Events.Listener {
     /** צ'אט חדש עם המכשיר שהסמן עומד עליו ברשימה: פותח שיחה חדשה (ריקה), והקודמות נשארות זמינות מתוך הצ'אט. */
     private void showNewChat() {
         int pos = list.getSelectedItemPosition();
+        if (pos >= devices.size() && pos < devices.size() + groupRows.size()) { openGroup(pos - devices.size()); return; }
         if (devices.isEmpty() || pos < 0 || pos >= devices.size()) {
             Toast.makeText(this, R.string.main_no_devices, Toast.LENGTH_SHORT).show();
             return;

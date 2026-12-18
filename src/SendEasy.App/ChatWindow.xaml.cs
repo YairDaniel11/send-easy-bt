@@ -945,7 +945,7 @@ public partial class ChatWindow : Wpf.Ui.Controls.FluentWindow
     }
 
     InlineUIContainer MakeEmoticon(Emoticons.Item item, TextPointer? pos = null) =>
-        new(Emoticons.Icon(item.Kind, 22), pos) { Tag = item.Code, BaselineAlignment = BaselineAlignment.Center };
+        new(Emoticons.Icon(item.File, 22), pos) { Tag = item.Code, BaselineAlignment = BaselineAlignment.Center };
 
     void InsertEmoticon(Emoticons.Item item)
     {
